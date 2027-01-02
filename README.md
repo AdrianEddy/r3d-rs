@@ -4,7 +4,6 @@
 [![Documentation](https://docs.rs/r3d-rs/badge.svg)](https://docs.rs/r3d-rs)
 [![CI](https://github.com/AdrianEddy/r3d-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/AdrianEddy/r3d-rs/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/crates/l/r3d-rs.svg)](#license)
-[![MSRV: 1.88](https://img.shields.io/badge/MSRV-1.88-blue.svg)](https://blog.rust-lang.org/2025/06/26/Rust-1.88.0/)
 
 Safe, ergonomic, async-first Rust bindings for RED's **R3D RAW SDK**, for reading
 and decoding RED `.R3D`, Nikon N-RAW (`.NEV`) and R3D NE clips.
@@ -33,7 +32,7 @@ Based on **R3D RAW SDK 9.2.1**.
 * `R3DSDK_DIR` set to the SDK folder (the one containing `Include` and `Lib`) when
   building. It defaults to `sdk` in the crate root, which is convenient in a checkout of this repository.
 * A C++ compiler, as for the [`cc`](https://crates.io/crates/cc) crate.
-* Rust 1.88 or newer.
+* The latest stable Rust.
 * At runtime, the SDK's redistributable dynamic libraries. Pass their folder to `Sdk::initialize`:
   * **Windows**: `RED*-x64.dll` (x64) or `RED*-a64.dll` (ARM64).
   * **Linux**: `RED*-x64.so`.

@@ -2,7 +2,6 @@
 name = "r3d-rs"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
 authors = ["Adrian <adrian.eddy at gmail>"]
 description = "Safe, async-first Rust bindings for RED's R3D RAW SDK"
 license = "MIT OR Apache-2.0"
