@@ -23,3 +23,5 @@ mod sdk;          pub use sdk::*;
 mod image_processing_settings; pub use image_processing_settings::*;
 mod image_processing_limits;   pub use image_processing_limits::*;
 pub mod gpu;
+#[cfg(all(test, unix))]
+mod process_exit_tests;

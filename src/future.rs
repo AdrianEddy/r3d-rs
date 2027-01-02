@@ -3,6 +3,7 @@
 
 use std::{ future::Future, pin::Pin, sync::{ atomic::{ AtomicBool, Ordering}, mpsc, Arc, Mutex, OnceLock }, task::{ Context, Poll }};
 use futures_util::task::AtomicWaker;
+use gpu_handle_types::DriverWork;
 use super::*;
 
 /// Shared state between a [`CallbackFuture`] and the SDK completion
@@ -28,6 +29,11 @@ use super::*;
 /// job, on the SDK worker thread. [`release_from_callback`] hands that final
 /// drop to another thread instead, which is how RED's samples free jobs.
 ///
+/// A job whose future is gone ends on a thread that nobody joins, and may take
+/// the decoder or the SDK with it. A GPU driver tears itself down in an exit
+/// handler, so the exit of the process waits for the job, from the moment the
+/// future is dropped until the state has gone (`orphaned`).
+///
 /// `job` lives behind a `Mutex` (not a bare `Option<T>`) precisely because
 /// the callback accesses the state through a reclaimed `Arc` (a shared
 /// reference): mutating `job`/`status` needs interior mutability, and the
@@ -46,6 +52,9 @@ pub(crate) struct State<T> {
     /// The decoder the job was submitted to. Declared after `job`, so the job
     /// is released before the decoder.
     _decoder: Option<Arc<dyn Send + Sync>>,
+    /// Filled when the future goes before the SDK's callback has returned.
+    /// Declared last, so that it goes when all else has.
+    orphaned: OnceLock<DriverWork>,
 }
 impl<T> State<T> {
     pub(crate) fn new(job: T, decoder: Option<Arc<dyn Send + Sync>>) -> Self {
@@ -55,6 +64,7 @@ impl<T> State<T> {
             job: Mutex::new(Some(job)),
             status: Mutex::new(None),
             _decoder: decoder,
+            orphaned: OnceLock::new(),
         }
     }
 }
@@ -62,6 +72,15 @@ impl<T> State<T> {
 /// submitted job on success.
 pub struct CallbackFuture<T> {
     pub(crate) state: Arc<State<T>>,
+}
+impl<T> Drop for CallbackFuture<T> {
+    fn drop(&mut self) {
+        // The callback has yet to give up its reference, also where the result has
+        // been taken already: the callback wakes the caller first.
+        if Arc::strong_count(&self.state) > 1 {
+            let _ = self.state.orphaned.set(DriverWork::begin());
+        }
+    }
 }
 impl<T> Future for CallbackFuture<T> {
     type Output = Result<T, RedError>;
@@ -97,12 +116,17 @@ impl<T> Future for CallbackFuture<T> {
 /// atomic with the decrement, so a future dropped concurrently cannot slip
 /// the final drop back onto this thread.
 pub(crate) fn release_from_callback<T: Send + 'static>(state: Arc<State<T>>) {
-    if let Some(orphan) = Arc::into_inner(state) {
-        drop_off_thread(Box::new(orphan));
+    if let Some(mut orphan) = Arc::into_inner(state) {
+        let work = orphan.orphaned.take();
+        drop_off_thread(Orphan { _state: Box::new(orphan), _work: work });
     }
 }
 
-type Orphan = Box<dyn Send>;
+/// What the reaper drops, and the exit of the process waits for.
+struct Orphan {
+    _state: Box<dyn Send>,
+    _work: Option<DriverWork>,
+}
 
 /// Sender side of the reaper thread, spawned on first use. `None` if the
 /// thread could not be spawned.
@@ -128,7 +152,7 @@ fn drop_off_thread(orphan: Orphan) {
     // Without the reaper, leaking is the only option that never frees the job
     // inside its own callback.
     log::error!("R3D job reaper unavailable; leaking a completed decode job");
-    std::mem::forget(orphan);
+    std::mem::forget(orphan._state);
 }
 
 /// Block until every job handed to the reaper so far has been destroyed.
@@ -142,7 +166,7 @@ pub(crate) fn flush_deferred_drops() {
     }
     let (done_tx, done_rx) = mpsc::channel();
     // The channel is FIFO, so the marker is dropped after every earlier orphan.
-    if tx.send(Box::new(Marker(done_tx))).is_ok() {
+    if tx.send(Orphan { _state: Box::new(Marker(done_tx)), _work: None }).is_ok() {
         let _ = done_rx.recv();
     }
 }

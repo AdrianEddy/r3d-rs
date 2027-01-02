@@ -119,3 +119,63 @@ fn abort_reaches_job_and_is_safe_after_drain() {
     // Aborting an already-drained future must not panic.
     fut.abort();
 }
+
+/// A future is given up, and the program ends while the SDK still works on its
+/// job: the job and its decoder are gone before the GPU driver goes. So they are
+/// where the result was taken and only the callback has yet to return.
+#[cfg(unix)]
+#[test]
+fn an_orphaned_job_is_gone_when_the_process_ends() {
+    use crate::process_exit_tests::{driver_work_is_done_at_exit, load_driver, InDriver, WORK};
+
+    let name = "an_orphaned_job_is_gone_when_the_process_ends";
+    driver_work_is_done_at_exit(module_path!(), name, || {
+        load_driver();
+        let state = Arc::new(State::new(InDriver, None));
+        let sdk = state.clone();
+        drop(CallbackFuture { state });
+        thread::spawn(move || {
+            thread::sleep(WORK / 2);
+            release_from_callback(sdk);
+        });
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_decoder_is_gone_when_the_process_ends_before_its_last_callback_returns() {
+    use crate::process_exit_tests::{driver_work_is_done_at_exit, load_driver, InDriver, WORK};
+
+    struct SyncInDriver(#[allow(dead_code)] InDriver);
+
+    let name = "a_decoder_is_gone_when_the_process_ends_before_its_last_callback_returns";
+    driver_work_is_done_at_exit(module_path!(), name, || {
+        load_driver();
+        let state = Arc::new(State::new((), Some(Arc::new(SyncInDriver(InDriver)))));
+        let sdk = state.clone();
+        // As the callback does: the result, then the word of it, then its reference.
+        *sdk.status.lock().unwrap() = Some(Ok(()));
+        sdk.done.store(true, std::sync::atomic::Ordering::Release);
+        assert!(pollster::block_on(CallbackFuture { state }).is_ok());
+        thread::spawn(move || {
+            thread::sleep(WORK / 2);
+            release_from_callback(sdk);
+        });
+    });
+}
+
+/// A job that is awaited to its end leaves nothing for the exit to wait for.
+#[test]
+fn a_future_that_outlives_its_callback_marks_nothing() {
+    let state = Arc::new(State::new((), None));
+    let sdk = state.clone();
+    *sdk.status.lock().unwrap() = Some(Ok(()));
+    sdk.done.store(true, std::sync::atomic::Ordering::Release);
+    let future = CallbackFuture { state: state.clone() };
+    release_from_callback(sdk);
+    drop(state);
+    let last = Arc::downgrade(&future.state);
+    assert_eq!(Arc::strong_count(&future.state), 1);
+    drop(future);
+    assert!(last.upgrade().is_none(), "gone with the future, on this thread");
+}

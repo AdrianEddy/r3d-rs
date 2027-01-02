@@ -37,6 +37,9 @@ bitflags = "2.13"
 cpp = "0.5.11"
 cpp_macros = { version = "0.5.11", optional = true }
 futures-util = { version = "0.3.31", default-features = false }
+# `DriverWork`: the exit of the process waits for a job whose future was given up, with one
+# deadline for everything in the process that uses it.
+gpu-handle-types = { version = "0.10.3", default-features = false }
 libloading = "0.9"
 log = "0.4.22"
 pollster = "1.0"

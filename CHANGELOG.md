@@ -22,6 +22,10 @@ Initial release, based on R3D RAW SDK 9.2.1.
   `gpu::GpuDecodePipeline`.
 - Custom file I/O (`CustomIO`, `FilesystemIo`, `StreamIo`).
 - `docs-only` feature to build the documentation without the SDK.
+- The exit of the process waits for a decode job whose future was dropped, until the SDK is
+  done with it and the job, and with it perhaps the decoder, has gone: ten seconds at most,
+  together with all else in the process that waits through `gpu-handle-types`. The GPU driver
+  tears itself down at the exit, and the process could crash in it.
 
 ### Changed
 
